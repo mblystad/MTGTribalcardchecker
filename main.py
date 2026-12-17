@@ -1,136 +1,145 @@
-import customtkinter as ctk
-from tkinter import messagebox
-from datetime import datetime
-from tkcalendar import Calendar
-from PIL import Image  # Import PIL's Image class for handling images
-from mtgsdk import Card, Set
+import argparse
+from datetime import date
+from pathlib import Path
+import re
+import time
+
+import requests
 
 
-# Function to get sets released in a specific date range
-def get_sets_released_in_range(start_date, end_date):
-    all_sets = Set.all()
-    selected_sets = []
-    for mtg_set in all_sets:
-        try:
-            release_date = datetime.strptime(mtg_set.release_date, '%Y-%m-%d')
-            if start_date <= release_date <= end_date:
-                selected_sets.append(mtg_set)
-        except TypeError:
-            continue
-    return selected_sets
+CARD_SEARCH_URL = "https://api.scryfall.com/cards/search"
+API_HEADERS = {
+    "User-Agent": "MTGTribalcardchecker/1.0",
+    "Accept": "application/json;q=0.9,*/*;q=0.8",
+}
+TRIBES = [
+    "Angel", "Beast", "Cat", "Cleric", "Demon", "Dinosaur", "Dragon", "Elf", "Elemental",
+    "Faerie", "Goblin", "Human", "Knight", "Merfolk", "Minotaur", "Rat", "Sliver", "Soldier",
+    "Spirit", "Vampire", "Warrior", "Wizard", "Zombie",
+]
 
 
-# Function to get cards of a specific subtype from a set of MTG sets
-def get_cards_from_sets(sets, subtype):
+def find_printings(tribe, start_date, end_date):
+    """Return paper printings with inclusive release dates, not first-ever printings."""
+    if not re.fullmatch(r"[A-Za-z]+(?:[ -][A-Za-z]+)*", tribe):
+        raise ValueError("Enter a creature subtype such as Elf or Time Lord.")
+    if start_date > end_date:
+        raise ValueError("The start date must be on or before the end date.")
+
+    query = f'game:paper type:creature type:"{tribe}" date>={start_date} date<={end_date}'
     cards = []
-    for mtg_set in sets:
-        set_code = mtg_set.code
-        set_name = mtg_set.name
-        set_cards = Card.where(set=set_code, subtypes=subtype).all()
-        for card in set_cards:
-            card.set_name = set_name  # Attach the set name to each card for later use
-        cards.extend(set_cards)
-    return cards
+    for page in range(1, 21):
+        if page > 1:
+            time.sleep(0.12)
+        response = requests.get(
+            CARD_SEARCH_URL,
+            params={"q": query, "unique": "prints", "order": "released", "page": page},
+            headers=API_HEADERS,
+            timeout=12,
+        )
+        payload = response.json()
+        if page == 1 and response.status_code == 404 and payload.get("code") == "not_found":
+            return []
+        response.raise_for_status()
+        cards.extend(payload["data"])
+        if not payload.get("has_more"):
+            return cards
+    raise ValueError("Too many results for a single export. Try a shorter date range.")
 
 
-# Function to check for new tribal cards in the selected date range and write to file
-def check_cards():
-    tribe = combo.get()  # Get the selected tribe from the dropdown
-    if not tribe:
-        messagebox.showerror("Input Error", "Please select a tribe.")
+def write_report(path, tribe, cards):
+    lines = sorted({
+        f"Name: {card['name']}, Type: {card['type_line']}, Set: {card['set_name']}"
+        for card in cards
+    }, key=lambda line: (line.casefold(), line))
+    if not lines:
+        path.write_text(f"No {tribe} printings found in this date range.\n", encoding="utf-8")
         return
+    names = sorted({card["name"] for card in cards}, key=lambda name: (name.casefold(), name))
+    report = [f"Distinct card and set records: {len(lines)}", "", *lines, "",
+              "Unique Cards for Moxfield Import:", *(f"1 {name}" for name in names)]
+    path.write_text("\n".join(report) + "\n", encoding="utf-8")
 
+
+def launch_gui():
+    import customtkinter as ctk
+    from PIL import Image
+    from tkinter import messagebox
+    from tkcalendar import Calendar
+
+    ctk.set_appearance_mode("Dark")
+    ctk.set_default_color_theme("blue")
+    window = ctk.CTk()
+    window.title("Freesh Tribal Card Checker")
+    window.geometry("570x720")
+    panel = ctk.CTkScrollableFrame(window)
+    panel.pack(fill="both", expand=True)
+
+    with Image.open(Path(__file__).resolve().with_name("logo.PNG")) as source:
+        logo = ctk.CTkImage(source.copy(), size=(145, 145))
+    ctk.CTkLabel(panel, image=logo, text="").pack(pady=12)
+    ctk.CTkLabel(panel, text="Creature subtype:").pack(pady=6)
+    combo = ctk.CTkComboBox(panel, values=TRIBES)
+    combo.set("Elf")
+    combo.pack(pady=6)
+    ctk.CTkLabel(panel, text="Start Date:").pack(pady=6)
+    cal_start = Calendar(panel, selectmode="day", date_pattern="yyyy-mm-dd")
+    cal_start.pack(pady=6)
+    ctk.CTkLabel(panel, text="End Date:").pack(pady=6)
+    cal_end = Calendar(panel, selectmode="day", date_pattern="yyyy-mm-dd")
+    cal_end.pack(pady=6)
+
+    def check_cards():
+        tribe = combo.get().strip()
+        start = cal_start.selection_get()
+        end = cal_end.selection_get()
+        try:
+            cards = find_printings(tribe, start, end)
+        except requests.RequestException:
+            messagebox.showerror("Card lookup failed", "Could not retrieve cards from Scryfall. Try again later.")
+            return
+        except ValueError as exc:
+            messagebox.showerror("Card lookup failed", str(exc))
+            return
+        output = Path(f"{start}_to_{end}_printings_{tribe.lower().replace(' ', '-')}.txt")
+        try:
+            write_report(output, tribe, cards)
+        except OSError:
+            messagebox.showerror("Could not save report", "Run the app from a directory you can write to.")
+            return
+        messagebox.showinfo("Report saved", str(output.resolve()))
+
+    ctk.CTkButton(panel, text="Check for Cards", command=check_cards).pack(pady=18)
+    window.mainloop()
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Export Magic creature printings by subtype and release date.")
+    parser.add_argument("--demo", type=Path, metavar="OUTPUT.txt", help="Write a fictional sample without a GUI or network.")
+    parser.add_argument("--tribe", help="Creature subtype (e.g. Elf).")
+    parser.add_argument("--start", type=date.fromisoformat, help="First included date, YYYY-MM-DD.")
+    parser.add_argument("--end", type=date.fromisoformat, help="Last included date, YYYY-MM-DD.")
+    parser.add_argument("--output", type=Path, help="Write live search results to this text file.")
+    args = parser.parse_args()
+    fields = (args.tribe, args.start, args.end, args.output)
+    if args.demo and any(fields):
+        parser.error("--demo cannot be combined with live search options.")
     try:
-        start_date = datetime.strptime(cal_start.get_date(), '%Y-%m-%d')
-        end_date = datetime.strptime(cal_end.get_date(), '%Y-%m-%d')
-    except ValueError:
-        messagebox.showerror("Input Error", "Please select valid dates.")
-        return
-
-    sets_in_range = get_sets_released_in_range(start_date, end_date)
-    tribe_cards = get_cards_from_sets(sets_in_range, tribe)
-
-    # Extract unique card names
-    unique_cards = list({card.name for card in tribe_cards})
-
-    # Write tribal card details and unique cards to a file
-    file_name = f"{cal_start.get_date()}_to_{cal_end.get_date()}_new_{tribe.lower()}.txt"
-    with open(file_name, 'w') as file:
-        if tribe_cards:
-            card_lines = []  # To store lines about cards (for duplicate removal)
-            file.write(f"Total Cards found: {len(tribe_cards)}\n\n")  # Write total number of tribe cards
-
-            for card in tribe_cards:
-                line = f"Name: {card.name}, Type: {card.type}, Subtypes: {card.subtypes}, Set: {card.set_name}\n"
-                if line not in card_lines:  # Only add if not a duplicate
-                    card_lines.append(line)
-
-            # Write the filtered (unique) list to the file
-            file.writelines(card_lines)
-
-            # Write unique card list formatted for Moxfield
-            file.write("\nUnique Cards for Moxfield Import:\n")
-            for card in unique_cards:
-                file.write(f"1 {card}\n")
-
-            messagebox.showinfo("Success", f"New {tribe} cards have been written to {file_name}")
+        if args.demo:
+            fixtures = [
+                {"name": "Copperleaf Guide (fictional)", "type_line": "Creature — Elf Scout", "set_name": "Demo Set"},
+                {"name": "Copperleaf Guide (fictional)", "type_line": "Creature — Elf Scout", "set_name": "Demo Reprint"},
+            ]
+            write_report(args.demo, "Elf", fixtures)
+        elif any(fields):
+            if not all(fields):
+                parser.error("A live search requires --tribe, --start, --end and --output.")
+            write_report(args.output, args.tribe, find_printings(args.tribe, args.start, args.end))
         else:
-            file.write(f"No new {tribe} cards found in this date range.\n")
-            messagebox.showinfo("Info", f"No new {tribe} cards found in this date range.")
+            launch_gui()
+    except (requests.RequestException, ValueError, OSError) as exc:
+        parser.exit(1, f"Card checker: {exc}\n")
 
 
-# Create the GUI using customtkinter
-ctk.set_appearance_mode("Dark")  # Force the dark theme
-ctk.set_default_color_theme("blue")  # Available themes: 'blue', 'green', 'dark-blue'
-
-root = ctk.CTk()
-root.title("Freesh Tribal Card Checker")
-root.geometry("600x900")  # Increase the window size to fit everything comfortably
-
-# Open the image and create CTkImage with size parameter
-image_path = "logo.PNG"
-image = Image.open(image_path)
-
-# Pass the desired size to CTkImage directly
-ctk_image = ctk.CTkImage(light_image=image, dark_image=image, size=(200, 200))  # Resize to 200x200
-
-# Add a label to display the image
-logo_label = ctk.CTkLabel(root, image=ctk_image, text="")  # Set the image in the label
-logo_label.pack(pady=20)  # Add padding to give breathing space around the image
-
-# Set a modern bold font for the entire app
-font_bold = ctk.CTkFont(size=16, weight="bold")
-font_regular = ctk.CTkFont(size=14)
-
-# Add a label for the dropdown list title with a bold font
-ctk.CTkLabel(root, text="Select a Tribe:", font=font_bold).pack(pady=10)
-
-# Add the dropdown (Combobox) for tribe selection
-combo = ctk.CTkComboBox(
-    root,
-    values=[
-        "Angel", "Beast", "Cat", "Cleric", "Demon", "Dinosaur", "Dragon", "Elf", "Elemental", "Fairie", "Goblin",
-        "Human", "Knight", "Merfolk", "Minotaur", "Rat", "Sliver", "Soldier", "Spirit", "Vampire", "Warrior",
-        "Wizard", "Zombie"
-    ],
-    font=font_regular,  # Apply a regular but modern font to combobox
-    dropdown_font=font_regular  # Ensure the dropdown list also uses the same font
-)
-combo.pack(pady=10)
-
-# Add a calendar widget for start date selection with a bold label
-ctk.CTkLabel(root, text="Select Start Date:", font=font_bold).pack(pady=10)
-cal_start = Calendar(root, selectmode='day', date_pattern='yyyy-mm-dd')
-cal_start.pack(pady=10)  # Adjust padding for better appearance
-
-# Add a calendar widget for end date selection with a bold label
-ctk.CTkLabel(root, text="Select End Date:", font=font_bold).pack(pady=10)
-cal_end = Calendar(root, selectmode='day', date_pattern='yyyy-mm-dd')
-cal_end.pack(pady=10)  # Adjust padding for better appearance
-
-# Add a button to trigger the card check with a bold font and modern size
-check_button = ctk.CTkButton(root, text="Check for Cards", command=check_cards, width=200, height=50, font=font_bold)
-check_button.pack(pady=30)  # Add extra padding at the bottom to balance the UI layout
-
-# Start the customtkinter main loop
-root.mainloop()
+if __name__ == "__main__":
+    main()
