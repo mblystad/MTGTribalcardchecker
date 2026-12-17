@@ -1,88 +1,39 @@
-# MTGTribalcardchecker
-A simple app that checks for new tribal creature cards and writes these to a txt file. Based on the mtgsdk library. Written with a great deal of help from copilot/chatgtp. 
-
-
-
 # Freesh Tribal Card Checker
 
-## Overview
+Find paper Magic: The Gathering creature printings with a chosen subtype and an inclusive release date range. The report lists cards and sets, followed by a deduplicated, Moxfield-style list. **Reprints are included**; the tool does not determine when a card first appeared.
 
-The **Freesh Tribal Card Checker** is a simple Python GUI application designed for Magic: The Gathering (MTG) enthusiasts. It allows users to check for new creature cards of specific tribes (e.g., Elf, Vampire, Dragon) released within a selected date range. The results include detailed card information and a list formatted for easy import into tools like Moxfield.
+## Install and try offline
 
-## Features
+Use Python 3.12. Open a terminal in the checkout.
 
-- **Date Range Selection**: Choose start and end dates using an intuitive calendar widget.
-- **Tribe Filtering**: Select from a dropdown list of popular MTG tribes (e.g., Angel, Goblin, Zombie).
-- **Set Filtering**: Automatically filters MTG sets released within the chosen date range.
-- **Card Details Export**: Outputs card details to a text file, including:
-  - Card names
-  - Types
-  - Subtypes
-  - Sets they belong to
-- **Unique Card List**: Generates a list of unique cards formatted for Moxfield imports.
-- **Dark-Themed GUI**: A clean and modern user interface built with [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter).
+**Windows (PowerShell)**
 
-## Installation
-
-### Prerequisites
-
-1. Python 3.8 or newer
-2. Install the required libraries:
-
-   ```bash
-   pip install customtkinter tkcalendar pillow mtgsdk
-   ```
-
-## Usage
-
-1. Run the program:
-   ```bash
-   python main.py
-   ```
-
-2. Use the GUI to:
-   - Select a tribe from the dropdown.
-   - Pick a start and end date using the calendar widgets.
-   - Click **Check for Cards** to fetch and save tribal cards.
-
-3. The results will be saved in a text file named:
-   ```
-   YYYY-MM-DD_to_YYYY-MM-DD_new_<tribe>.txt
-   ```
-
-   Example: `2023-01-01_to_2023-12-31_new_elf.txt`
-
-4. Check the output file for:
-   - Detailed card information.
-   - A Moxfield-compatible list of unique cards.
-
-## Project Structure
-
-```
-├── main.py             # Main application script
-├── logo.PNG            # Logo image displayed in the GUI
-├── requirements.txt    # Python dependencies
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe main.py --demo demo.txt
 ```
 
-## Future Improvements
+**macOS or Linux**
 
-- Add support for multiple tribes in one query.
-- Include image previews of the cards in the GUI.
-- Enhance filtering options (e.g., rarity, color).
-- Add support for different MTG formats.
+```sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python main.py --demo demo.txt
+```
 
-## Contributions
+Open `demo.txt` to see the export using fictional cards. It does not contact an API or need a display. Run the offline tests with `python -m unittest -v` (use your virtual-environment interpreter).
 
-Contributions are welcome! Feel free to submit issues, feature requests, or pull requests to improve the app.
+## Search for actual cards
 
+Run `python main.py` using the same virtual environment to open the graphical app. It requires Tcl/Tk and a graphical desktop (check with `python -m tkinter`; on Debian/Ubuntu the distro Python normally needs `python3-tk`). Select a subtype and dates and click **Check for Cards**. The report is saved in your current directory. The equivalent terminal command works without Tcl/Tk:
 
-## Acknowledgments
+```text
+python main.py --tribe Elf --start 2024-01-01 --end 2024-12-31 --output elf-printings.txt
+```
 
-- **Magic: The Gathering SDK**: For providing access to card data.
-- **CustomTkinter**: For the modern GUI framework.
-- **Pillow**: For image handling.
-- **Tkcalendar**: For the calendar widget. 
+Live search requires the Internet and uses the public [Scryfall API](https://scryfall.com/docs/api); no API key is required. Only search parameters are sent. For very wide searches, narrow the date range if the app reaches its 20-page limit. The original project used the Magic: The Gathering SDK, whose [underlying API has announced retirement](https://docs.magicthegathering.io/).
 
----
+To import into Moxfield, copy only the `1 Card Name` lines at the end of the report, not the headings or details.
 
-Happy deckbuilding! 🎴
+Original project by mblystad, developed with help from Copilot and ChatGPT. Card data is provided by Scryfall.

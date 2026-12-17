@@ -1,0 +1,4 @@
+customtkinter>=5.2,<6
+tkcalendar>=1.6,<2
+Pillow>=10,<13
+requests>=2.32,<3
